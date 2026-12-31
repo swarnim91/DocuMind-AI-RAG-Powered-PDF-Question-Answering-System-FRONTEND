@@ -27,7 +27,8 @@ def get_inngest_client() -> inngest.Inngest:
 def save_uploaded_pdf(file) -> Path:
     uploads_dir = Path("uploads")
     uploads_dir.mkdir(parents=True, exist_ok=True)
-    file_path = uploads_dir / file.name
+    safe_name = Path(file.name).name
+    file_path = uploads_dir / safe_name
     file_bytes = file.getbuffer()
     file_path.write_bytes(file_bytes)
     return file_path
@@ -50,20 +51,28 @@ st.title("Upload a PDF to Ingest")
 uploaded = st.file_uploader("Choose a PDF", type=["pdf"], accept_multiple_files=False)
 
 if uploaded is not None:
-    with st.spinner("Uploading and triggering ingestion..."):
-        path = save_uploaded_pdf(uploaded)
-        # Kick off the event and block until the send completes
-        asyncio.run(send_rag_ingest_event(path))
-        # Small pause for user feedback continuity
-        time.sleep(0.3)
-    st.success(f"Triggered ingestion for: {path.name}")
-    st.caption("You can upload another PDF if you like.")
+    file_key = f"{uploaded.name}:{uploaded.size}"
+    if st.session_state.get("last_ingested_file") != file_key:
+        try:
+            with st.spinner("Uploading and triggering ingestion..."):
+                path = save_uploaded_pdf(uploaded)
+                # Kick off the event and block until the send completes
+                asyncio.run(send_rag_ingest_event(path))
+                st.session_state["last_ingested_file"] = file_key
+                # Small pause for user feedback continuity
+                time.sleep(0.3)
+            st.success(f"Triggered ingestion for: {path.name}")
+            st.caption("You can upload another PDF if you like.")
+        except Exception as exc:
+            st.error(f"Failed to ingest PDF: {exc}")
+    else:
+        st.info(f"Ready: {Path(uploaded.name).name} already queued for ingestion.")
 
 st.divider()
 st.title("Ask a question about your PDFs")
 
 
-async def send_rag_query_event(question: str, top_k: int) -> None:
+async def send_rag_query_event(question: str, top_k: int) -> str:
     client = get_inngest_client()
     result = await client.send(
         inngest.Event(
@@ -79,12 +88,18 @@ async def send_rag_query_event(question: str, top_k: int) -> None:
 
 
 def _inngest_api_base() -> str:
-    return os.getenv("INNGEST_API_BASE", f"{BACKEND_URL}/v1").rstrip("/")
+    explicit = os.getenv("INNGEST_API_BASE")
+    if explicit:
+        return explicit.rstrip("/")
+    api_base = os.getenv("INNGEST_API_BASE_URL")
+    if api_base:
+        return f"{api_base.rstrip('/')}/v1"
+    return "http://127.0.0.1:8288/v1"
 
 
 def fetch_runs(event_id: str) -> list[dict]:
     url = f"{_inngest_api_base()}/events/{event_id}/runs"
-    resp = requests.get(url)
+    resp = requests.get(url, timeout=10)
     resp.raise_for_status()
     data = resp.json()
     return data.get("data", [])
@@ -114,17 +129,20 @@ with st.form("rag_query_form"):
     submitted = st.form_submit_button("Ask")
 
     if submitted and question.strip():
-        with st.spinner("Sending event and generating answer..."):
-            # Fire-and-forget event to Inngest for observability/workflow
-            event_id = asyncio.run(send_rag_query_event(question.strip(), int(top_k)))
-            # Poll the local Inngest API for the run's output
-            output = wait_for_run_output(event_id)
-            answer = output.get("answer", "")
-            sources = output.get("sources", [])
+        try:
+            with st.spinner("Sending event and generating answer..."):
+                # Fire-and-forget event to Inngest for observability/workflow
+                event_id = asyncio.run(send_rag_query_event(question.strip(), int(top_k)))
+                # Poll the Inngest API for the run's output
+                output = wait_for_run_output(event_id)
+                answer = output.get("answer", "")
+                sources = output.get("sources", [])
 
-        st.subheader("Answer")
-        st.write(answer or "(No answer)")
-        if sources:
-            st.caption("Sources")
-            for s in sources:
-                st.write(f"- {s}")
+            st.subheader("Answer")
+            st.write(answer or "(No answer)")
+            if sources:
+                st.caption("Sources")
+                for s in sources:
+                    st.write(f"- {s}")
+        except Exception as exc:
+            st.error(f"Failed to generate answer: {exc}")
