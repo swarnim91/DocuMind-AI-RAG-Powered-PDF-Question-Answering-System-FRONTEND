@@ -1,6 +1,7 @@
 import base64
 import os
 from pathlib import Path
+import re
 
 from dotenv import load_dotenv
 import requests
@@ -10,6 +11,10 @@ load_dotenv()
 _raw_backend_url = os.getenv("BACKEND_URL", "https://coder-swarnim-documind.hf.space").strip().rstrip("/")
 if _raw_backend_url.endswith("/api/inngest"):
     _raw_backend_url = _raw_backend_url[: -len("/api/inngest")]
+_hf_match = re.match(r"^https?://huggingface\.co/spaces/([^/]+)/([^/]+)$", _raw_backend_url)
+if _hf_match:
+    _owner, _space = _hf_match.groups()
+    _raw_backend_url = f"https://{_owner.lower()}-{_space.lower()}.hf.space"
 BACKEND_URL = _raw_backend_url
 
 st.set_page_config(page_title="RAG Ingest PDF", page_icon="📄", layout="centered")
