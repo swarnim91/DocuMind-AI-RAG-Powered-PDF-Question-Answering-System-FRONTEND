@@ -7,7 +7,10 @@ import requests
 import streamlit as st
 
 load_dotenv()
-BACKEND_URL = os.getenv("BACKEND_URL", "https://coder-swarnim-documind.hf.space").rstrip("/")
+_raw_backend_url = os.getenv("BACKEND_URL", "https://coder-swarnim-documind.hf.space").strip().rstrip("/")
+if _raw_backend_url.endswith("/api/inngest"):
+    _raw_backend_url = _raw_backend_url[: -len("/api/inngest")]
+BACKEND_URL = _raw_backend_url
 
 st.set_page_config(page_title="RAG Ingest PDF", page_icon="📄", layout="centered")
 
@@ -30,7 +33,7 @@ def query_pdf(question: str, top_k: int) -> dict:
     return resp.json()
 
 
-st.title("Upload a PDF ")
+st.title("Upload a PDF to Ingest")
 uploaded = st.file_uploader("Choose a PDF", type=["pdf"], accept_multiple_files=False)
 
 if uploaded is not None:
